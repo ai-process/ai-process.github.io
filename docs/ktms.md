@@ -164,7 +164,7 @@ a client key name. It writes `ktms.yaml` with the default models and rules of th
 the plan and applies it:
 
 ```text
-+ model gpt-4o-mini
++ model gpt-6-luna
 + api key my-app
 + vendor key my-app/openai
 ~ rules (4 rules, replaced together)
@@ -517,6 +517,9 @@ Everything is an environment variable; see [`env.example`](https://github.com/ai
 | `LATENT_ENCODER_TIMEOUT` | `50ms` | Bound for one encoder call before falling back to the local encoder. |
 | `LATENT_LOCAL_ENCODER_DIMS` | `512` | Width of the local hash encoder's vectors. |
 | `LATENT_ENCODER_CACHE_SIZE` | `4096` | In-memory LRU of recent embeddings, so guardrails and cache encode a prompt once. `0` disables it. |
+| `MODEL_CHECK_INTERVAL` | `24h` | How often the configured models are checked against the built-in [vendor catalog](#vendor-model-changes). `0` turns the check off. |
+| `MODEL_SHUTDOWN_WARN_DAYS` | `90` | How far ahead shutdowns and price changes are reported. |
+| `MODEL_PRICES_AUTO_APPLY` | `false` | Write the vendors' list prices over prices that differ. Off when prices come from a file applied with `ktms config apply`. |
 
 
 ## Setting it up: keys, models, rules
@@ -542,13 +545,13 @@ ktms config apply -f ktms.yaml       # asks before applying; --yes for scripts
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ai-process/ktms/main/schema/ktms-config.schema.json
 api_version: ktms.ai-process.dev/v1alpha1
 models:
-  - {id: gpt-4o-mini, vendor: openai, efforts: [EFFORT_LOW, EFFORT_MEDIUM, EFFORT_HIGH],
-     price_in_per_mtok: 0.15, price_out_per_mtok: 0.6, price_cache_read_per_mtok: 0.075}
+  - {id: gpt-6-luna, vendor: openai, efforts: [EFFORT_LOW, EFFORT_MEDIUM, EFFORT_HIGH],
+     price_in_per_mtok: 0.1, price_out_per_mtok: 0.5, price_cache_read_per_mtok: 0.01}
 rules:
-  - {name: default, priority: 1, use: [gpt-4o-mini]}
+  - {name: default, priority: 1, use: [gpt-6-luna]}
 organizations:
   - name: acme
-    teams: [{name: search, monthly_budget_usd: 100, allowed_models: [gpt-4o-mini]}]
+    teams: [{name: search, monthly_budget_usd: 100, allowed_models: [gpt-6-luna]}]
 api_keys:
   - {name: billing, policy: {rpm_limit: 120, tpm_limit: 200000}}
   - {name: search-bot, organization: acme, team: search}
@@ -557,7 +560,7 @@ vendor_keys:
 spend_limits:
   - {subject_type: key, subject_id: billing, period: day, limit_usd: 5}
 user_rate_limits:
-  - {user_id: "*", model_id: gpt-4o-mini, rpm: 30}
+  - {user_id: "*", model_id: gpt-6-luna, rpm: 30}
 ```
 
 - Models, rules, user rate limits and key policies are the Admin API's own messages
@@ -601,7 +604,7 @@ uses it):
 
 ```bash
 grpcurl -plaintext -H "authorization: Bearer $ADMIN_KEY" \
-  -d '{"name":"billing-service","policy":{"allowed_models":["gpt-4o-mini"],"rpm_limit":120,"tpm_limit":200000}}' \
+  -d '{"name":"billing-service","policy":{"allowed_models":["gpt-6-luna"],"rpm_limit":120,"tpm_limit":200000}}' \
   localhost:9090 ktms.v1.AdminService/SetAPIKeyPolicy
 ```
 
@@ -651,7 +654,7 @@ self-hosted OpenAI-compatible server such as Ollama or llama.cpp; the model's `e
 
 ```json
 { "model": {
-    "id": "gemini-2.5-flash",              // referenced by rules and model_override; also sent to the vendor
+    "id": "gemini-3.5-flash-lite",         // referenced by rules and model_override; also sent to the vendor
     "vendor": "google",
     "endpoint": "",                         // optional base-URL override (Azure, self-hosted gateways…)
     "competencies": {"general": "proficient", "legal": "basic"}, // topic -> basic | proficient | expert; replaces efforts
@@ -663,7 +666,7 @@ self-hosted OpenAI-compatible server such as Ollama or llama.cpp; the model's `e
     "price_out_peak_per_mtok": 0,
     "price_in_batch_per_mtok": 0,           // batch pricing; 0 defaults to half normal price
     "price_out_batch_per_mtok": 0,
-    "price_cache_read_per_mtok": 0.075,     // cached input; 0 = vendor default (see below)
+    "price_cache_read_per_mtok": 0.03,      // cached input; 0 = vendor default (see below)
     "price_cache_write_per_mtok": 0,
     "daily_tokens_per_key": 50000000,       // per API key per UTC day, 0 = unlimited
     "daily_tokens_per_user": 500000,        // per attributes["user_id"] (or svc:<key_name> fallback) per UTC day
@@ -715,11 +718,11 @@ Capabilities a model may declare:
 ```bash
 grpcurl -plaintext -H "authorization: Bearer $ADMIN_KEY" -d '{"rules":[
   {"name":"spanish-high",  "priority":30, "effort":"EFFORT_HIGH",
-   "attributes":{"language":"es"}, "use":["gemini-2.5-pro","gpt-4o"], "enabled":true},
+   "attributes":{"language":"es"}, "use":["gemini-4-carbon","gpt-6.2-sol"], "enabled":true},
   {"name":"low-default",   "priority":20, "effort":"EFFORT_LOW",
-   "use":["deepseek-chat","gpt-4o-mini"], "enabled":true},
+   "use":["deepseek-chat","gpt-6-luna"], "enabled":true},
   {"name":"anything-else", "priority":1,
-   "use":["gpt-4o-mini"], "enabled":true}
+   "use":["gpt-6-luna"], "enabled":true}
 ]}' localhost:9090 ktms.v1.AdminService/ReplaceRules
 ```
 
@@ -1029,9 +1032,11 @@ with `--context` or `KTMS_CONTEXT` wins over them, so its keys never go elsewher
 ```bash
 ktms health                                   # /healthz, /readyz and the server's version
 ktms models list; ktms rules list             # -o json or -o yaml for scripts
+ktms models check --strict                    # retired models and price drift; non-zero for CI
+ktms models update --dry-run                  # the replacements and price fixes it would apply
 ktms keys mint billing --team acme/search --rpm 120
 echo "$OPENAI_KEY" | ktms vendor-keys set billing openai
-ktms keys policy set billing --allowed-models gpt-4o-mini --tpm 200000
+ktms keys policy set billing --allowed-models gpt-6-luna --tpm 200000
 ktms chat "Say hi"                            # the answer, then rule, model and vendor
 ktms limits set key billing day 5             # USD per UTC day; * sets the default
 ktms spend get key billing                    # or user ID, team org/team
@@ -1391,7 +1396,7 @@ models:
     efforts: [EFFORT_LOW]
     capabilities: [translate]
     languages: {source: ["*"], target: ["*"]}
-  - id: gemini-2.5-flash
+  - id: gemini-3.5-flash-lite
     vendor: google
     efforts: [EFFORT_LOW, EFFORT_MEDIUM]
     capabilities: [translate]
@@ -1402,11 +1407,11 @@ rules:
   - name: translate             # local MT first, then the local LLM, then the cloud
     priority: 170
     attributes: {modality: translate}
-    use: [opus-mt-de, gemma4:26b, gemini-2.5-flash]
+    use: [opus-mt-de, gemma4:26b, gemini-3.5-flash-lite]
   - name: translate-gemma       # a pipeline that asks for Gemma by an attribute
     priority: 171
     attributes: {modality: translate, engine: gemma}
-    use: [gemma4:26b, gemini-2.5-flash]
+    use: [gemma4:26b, gemini-3.5-flash-lite]
 ```
 
 A chat model translates through a prompt Keystone writes: the texts go as JSON data, the reply
@@ -1902,6 +1907,8 @@ purpose travels in free-form attributes, so the proxy knows nothing about your p
 
 **Vendor back-off (`Retry-After`):**
 - Vendor SDKs run with their built-in retries off, so one router attempt is exactly one vendor call. The router retries a `429`, `5xx` or transport failure (connection reset, EOF on a reused connection) once on the same model before falling back, for text, media and streaming calls (a stream only until its first chunk).
+- Failures of the vendor account, not of the request, move to the next model at once, without a same-model retry: `402` (billing, credits), OpenAI `429 insufficient_quota` and Anthropic's low credit balance as `reason=billing`; `401`/`403` (vendor key revoked or without rights), Gemini `API_KEY_INVALID` and Bedrock credential errors as `reason=auth`. Each switch shows in the `model skipped` log line, with the client `key`, and in `ktms_fallbacks_total`. They neither trip the circuit breaker nor pause the model, so while the account stays broken every call still makes that one vendor call first. Errors of the request itself (`400`, `404` for an unknown model, `413`, `422`) end the chain.
+- A chain that runs out answers `vendor_error` only when every model failed on its vendor account. If another model was throttled, open or paused, the caller gets that status instead.
 - The vendor's wait is read from `Retry-After` or `retry-after-ms` (OpenAI-compatible APIs, Azure, Anthropic) and from `google.rpc.RetryInfo` (Gemini). Bedrock throttling carries no wait, so it is retried and falls back as before.
 - A wait of up to 1s is honoured in place before the same-model retry. A longer one on a `429` or `503` pauses the model for that client's vendor credential, up to `VENDOR_COOLDOWN_MAX`, and the chain moves on. Clients sharing one vendor key share the pause; other credentials are unaffected. With pauses off, the ordinary same-model retry applies. Shadow traffic respects pauses but never starts one.
 - Paused models are skipped without a network round trip (`ktms_fallbacks_total{reason="cooldown"}`; pauses started are counted in `ktms_vendor_cooldowns_total`). Pauses live in each replica's memory, like circuit breakers, so each replica learns of a pause from its own first rejected call.
@@ -2033,7 +2040,7 @@ lexical hash encoder that folds case, homoglyphs, zero-width and spaced-out lett
 | `FAILED_PRECONDITION` | `not_configured` | No models/rules configured yet. |
 | `FAILED_PRECONDITION` | `batch not configured` | Batch processing is not enabled/configured on the proxy (no batch store). |
 | `UNIMPLEMENTED` | `ffmpeg_missing` | Gemini speech synthesis invoked without ffmpeg on PATH or running slim container. Install ffmpeg or switch to `:audio` image. |
-| `INTERNAL` | `vendor_error` | Terminal vendor failure. |
+| `INTERNAL` | `vendor_error` | Terminal vendor failure, or every model of the chain failed on its vendor account (billing or vendor key): top up the balance or replace the vendor key. |
 | `UNAUTHENTICATED` / `PERMISSION_DENIED` | – | Missing/invalid key, or key lacks the scope. |
 
 When to retry: `UNAVAILABLE` with backoff, and `RESOURCE_EXHAUSTED` after the wait it carries
@@ -2171,6 +2178,53 @@ advance:
   safe. Roll forward by deploying a newer image tag; see [Upgrading](#upgrading).
 - **Graceful shutdown:** on SIGTERM in-flight calls get `SHUTDOWN_TIMEOUT` to finish.
 
+### Vendor model changes
+
+Vendors shut models down, send one model's id to another and change prices. Each release of
+Keystone carries a catalog of the OpenAI, Gemini API and Anthropic models, with the shutdown dates,
+replacements, redirects and list prices their docs state on the catalog date. KTMS checks the
+configured models against it at startup and every `MODEL_CHECK_INTERVAL` (a day).
+
+| Finding | Severity | What to do |
+| --- | --- | --- |
+| `retired` | error | The vendor shut the model down, and calls to it fail. Replace it in its rules. |
+| `redirected` | warning | The vendor answers with another model, billed at that model's prices. Switch to the target, or at least take its prices. |
+| `shutdown_soon` | warning | The shutdown is within `MODEL_SHUTDOWN_WARN_DAYS` (90). Replace the model before then. |
+| `price_mismatch` | warning | Prices differ from the vendor's list, so spend limits and usage reports are off. |
+| `price_change` | info | The vendor announced new prices within `MODEL_SHUTDOWN_WARN_DAYS`. |
+| `deprecated`, `superseded`, `unknown` | info | A later shutdown, a newer model, or an id the catalog does not list (fine for fine-tuned and custom models). |
+
+```bash
+ktms models check                  # the findings; --strict exits non-zero on errors and warnings
+ktms models update --dry-run       # the plan of fixes, nothing applied
+ktms models update                 # shows the plan and asks; --yes for scripts
+ktms config export -o ktms.yaml    # if the configuration lives in a file
+```
+
+- `ktms models check` checks against the catalog of its own version, so update the CLI with the server.
+- `ktms models update` plans the fixes and applies them once you confirm, as `ktms config apply`
+  does. A retired, redirected or soon retired model gives way to the catalog's replacement in every
+  rule chain and shadow, and in team and key allowlists, and is then disabled. A replacement not
+  configured yet is added with the old model's settings and its own list prices. Prices of the other
+  models follow the vendor's list. `--newer` also moves `superseded` models, `--days` sets how soon
+  a shutdown must be, `--dry-run` only prints the plan.
+- It never replaces an embedding model, since the new model's vectors need a re-embedding, and
+  leaves per-model user rate limits to you: it lists both. If you keep the configuration in a file,
+  export it afterwards, or the next `ktms config apply` brings the old models back.
+- The server logs errors and warnings once per check and exports `ktms_model_lifecycle`,
+  `ktms_model_shutdown_timestamp_seconds` and `ktms_model_price_mismatch`.
+- With `MODEL_PRICES_AUTO_APPLY=true` the check writes the vendor's list prices over drifted ones,
+  logs each change and counts it in `ktms_model_prices_applied_total`. It touches only the price
+  fields the vendor states. Leave it off when you keep prices in a file applied with
+  `ktms config apply`, or have negotiated prices: the file would set the old prices back.
+- Prices by prompt length (OpenAI over 272K tokens, Claude Haiku 5.5 over 100K) are not modelled.
+- Not checked: disabled models, models with their own `endpoint` (a gateway or proxy with its own
+  prices), and models served through Azure, Bedrock, Vertex AI or a local node, which keep their own
+  schedules.
+- The check runs again a minute past midnight UTC on the day a price change or a shutdown takes
+  effect. During a rolling upgrade, two versions with different catalogs may each write their
+  prices until the old replicas are gone.
+
 ### Backups and the encryption keyring
 
 - **Back up Postgres.** It holds everything durable: client keys (as hashes), vendor keys
@@ -2227,7 +2281,7 @@ metrics are served next to them.
 | `ktms_cache_tokens_total` | `vendor`, `model`, `type` (`read`, `write`) | The part of input read from or written to the prompt cache. |
 | `ktms_active_requests` | `vendor`, `model` | Upstream calls in flight. |
 | `ktms_throttled_total` | `reason` (`rpm`, `key_rpm`, `key_tpm`, `mcp_tool_rpm`, `budget_key`, `budget_user`, `spend_key_daily`, `spend_key_monthly`, `spend_user_daily`, `spend_user_monthly`, `spend_team_monthly`, `spend_unavailable`) | Calls refused by a limit; `spend_unavailable` is Redis down with `SPEND_LIMITS_FAIL_MODE=closed`. |
-| `ktms_fallbacks_total` | `from_model`, `to_model`, `reason` | Moves down a fallback chain. |
+| `ktms_fallbacks_total` | `from_model`, `to_model`, `reason` (`cooldown`, `circuit_broken`, `upstream_timeout`, `content_filter`, `capacity_exhausted`, `schema_failure`, `billing`, `auth`) | Moves down a fallback chain. `billing` is a vendor's `402` or another billing error, `auth` its `401`/`403` or an invalid vendor key. |
 | `ktms_circuit_breaker_state` | `vendor`, `model` | `0` closed, `1` open, `2` half-open. |
 | `ktms_circuit_breaker_transitions_total`, `ktms_circuit_breaker_rejections_total` | `vendor`, `model` (+ `from`, `to`) | Breaker flaps and the calls it refused. |
 | `ktms_vendor_cooldowns_total` | `vendor`, `model` | Pauses started from a vendor `Retry-After`. |
@@ -2244,6 +2298,10 @@ metrics are served next to them.
 | `ktms_agent_tasks` | `status` | [Agent](#agents) tasks in each status, read from Postgres every minute; every replica reports the same total, so aggregate with `max`. |
 | `ktms_agent_reply_seconds` | `role` (`agent` — the recipient, `user` — the sender), `status` | How long a task waited for a reply since its last change. |
 | `ktms_agent_journal_events_total` | `result` (`written`, `error`) | Writes to the agents' journal. |
+| `ktms_model_lifecycle` | `model`, `vendor`, `status` (`active`, `deprecated`, `redirected`, `retired`) | 1 for each configured model the [catalog](#vendor-model-changes) knows. |
+| `ktms_model_shutdown_timestamp_seconds` | `model` | The vendor's announced shutdown time. |
+| `ktms_model_price_mismatch` | `model` | 1 while the model's prices differ from the vendor's list. |
+| `ktms_model_prices_applied_total` | `model` | Price updates written by `MODEL_PRICES_AUTO_APPLY`. |
 
 The `throttled` and `usage_events_dropped` reasons are exported at 0 from startup, so `increase()`
 catches the first event after a restart. Suggested alerts (tune thresholds to your traffic; `job`
@@ -2270,6 +2328,10 @@ groups:
         expr: sum by (reason) (increase(ktms_usage_events_dropped_total[15m])) > 0
       - alert: KTMSSpendLimitReached
         expr: sum by (reason) (increase(ktms_throttled_total{reason=~"spend_(key|user|team)_.+"}[15m])) > 0
+      - alert: KTMSModelRetiredOrRedirected
+        expr: max by (model, status) (ktms_model_lifecycle{status=~"retired|redirected"}) == 1
+      - alert: KTMSModelShutdownSoon
+        expr: 0 < min by (model) (ktms_model_shutdown_timestamp_seconds) - time() < 30 * 86400
       - alert: KTMSDown
         expr: up{job="ktms"} == 0
         for: 2m
