@@ -71,6 +71,8 @@ Use the least key that does the job: `admin:read` for everything in `ktms` that 
 | --- | --- |
 | `ktms config validate\|plan\|apply\|export\|schema` | The configuration as a file, see [below](#configuration-as-a-file) |
 | `ktms models list`, `ktms rules list` | The registry and the routing rules |
+| `ktms models check [--strict]` | Configured models against the release's vendor catalog: retired, redirected, soon retired, price drift |
+| `ktms models update [--dry-run] [--newer] [--days N]` | Replace them and fix prices, through a plan you confirm; see [Vendor model changes](/docs/ktms/#vendor-model-changes) |
 | `ktms keys list\|mint\|revoke`, `ktms keys policy set` | Client keys and their own limits |
 | `ktms vendor-keys list\|set\|delete` | Vendor credentials per client key (`set` reads the key from stdin) |
 | `ktms orgs list`, `ktms teams list` | Tenants |
